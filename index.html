@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Book Finder — Open Library</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --text: #182032;
+      --muted: #5c687c;
+      --accent: #3b5bdb;
+      --accent-hover: #2f4ac0;
+      --border: #dfe4ee;
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 3.5rem;
+    }
+
+    header {
+      margin-bottom: 1.75rem;
+    }
+
+    h1 {
+      margin: 0 0 0.35rem;
+      font-size: clamp(1.75rem, 3vw, 2.35rem);
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 0.75rem;
+      background: var(--surface);
+      padding: 0.9rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 1.5rem;
+    }
+
+    input[type="search"],
+    select,
+    button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 0.7rem 0.9rem;
+    }
+
+    input[type="search"] {
+      width: 100%;
+      background: #fcfdff;
+      color: var(--text);
+    }
+
+    select {
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+      font-weight: 600;
+      cursor: pointer;
+      padding-inline: 1.25rem;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+    }
+
+    .status {
+      min-height: 1.5rem;
+      margin-bottom: 1rem;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    .status.error {
+      color: #b42318;
+      font-weight: 500;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 1.15rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .cover-wrap {
+      aspect-ratio: 2 / 3;
+      background: #eef1f7;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .cover-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .no-cover {
+      color: var(--muted);
+      font-size: 0.85rem;
+      padding: 1rem;
+      text-align: center;
+    }
+
+    .card-body {
+      padding: 0.9rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      flex: 1;
+    }
+
+    .title {
+      margin: 0;
+      font-size: 1rem;
+      line-height: 1.3;
+    }
+
+    .author {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    .year {
+      margin-top: auto;
+      padding-top: 0.5rem;
+      font-size: 0.82rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    @media (max-width: 640px) {
+      .controls {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>Book Finder</h1>
+      <p class="subtitle">Search books using the Open Library API with covers, authors, and first publication years.</p>
+    </header>
+
+    <form class="controls" id="searchForm">
+      <input
+        type="search"
+        id="searchInput"
+        placeholder="Search by title, topic, or keyword (e.g. clean code, dune)..."
+        aria-label="Search books"
+        required
+      />
+      <select id="sortSelect" aria-label="Sort results">
+        <option value="relevance">Sort: Relevance</option>
+        <option value="title-asc">Title (A–Z)</option>
+        <option value="year-desc">First Published (Newest)</option>
+        <option value="year-asc">First Published (Oldest)</option>
+      </select>
+      <button type="submit">Search</button>
+    </form>
+
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <section class="grid" id="resultsGrid" aria-label="Search results"></section>
+  </main>
+
+  <script>
+    const searchForm = document.getElementById("searchForm");
+    const searchInput = document.getElementById("searchInput");
+    const sortSelect = document.getElementById("sortSelect");
+    const resultsGrid = document.getElementById("resultsGrid");
+    const statusEl = document.getElementById("status");
+
+    let currentBooks = [];
+    let activeController = null;
+
+    function getSortedBooks(books, sortMode) {
+      const copy = [...books];
+
+      switch (sortMode) {
+        case "title-asc":
+          return copy.sort((a, b) => a.title.localeCompare(b.title));
+        case "year-desc":
+          return copy.sort((a, b) => (b.firstYear ?? -Infinity) - (a.firstYear ?? -Infinity));
+        case "year-asc":
+          return copy.sort((a, b) => (a.firstYear ?? Infinity) - (b.firstYear ?? Infinity));
+        default:
+          return copy;
+      }
+    }
+
+    function createBookCard(book) {
+      const card = document.createElement("article");
+      card.className = "card";
+
+      const coverWrap = document.createElement("div");
+      coverWrap.className = "cover-wrap";
+
+      if (book.coverId) {
+        const img = document.createElement("img");
+        img.src = `https://covers.openlibrary.org/b/id/${book.coverId}-M.jpg`;
+        img.alt = `Cover of ${book.title}`;
+        img.loading = "lazy";
+        img.addEventListener("error", () => {
+          coverWrap.innerHTML = '<span class="no-cover">No cover available</span>';
+        });
+        coverWrap.appendChild(img);
+      } else {
+        coverWrap.innerHTML = '<span class="no-cover">No cover available</span>';
+      }
+
+      const body = document.createElement("div");
+      body.className = "card-body";
+
+      const title = document.createElement("h2");
+      title.className = "title";
+      title.textContent = book.title;
+
+      const author = document.createElement("p");
+      author.className = "author";
+      author.textContent = book.authors.length ? book.authors.join(", ") : "Unknown author";
+
+      const year = document.createElement("span");
+      year.className = "year";
+      year.textContent = book.firstYear ? `First published: ${book.firstYear}` : "Year unknown";
+
+      body.append(title, author, year);
+      card.append(coverWrap, body);
+      return card;
+    }
+
+    function renderBooks() {
+      const sorted = getSortedBooks(currentBooks, sortSelect.value);
+      resultsGrid.replaceChildren(...sorted.map(createBookCard));
+    }
+
+    async function searchBooks(query) {
+      if (activeController) {
+        activeController.abort();
+      }
+      activeController = new AbortController();
+
+      statusEl.classList.remove("error");
+      statusEl.textContent = `Searching for "${query}"...`;
+      resultsGrid.innerHTML = "";
+
+      const params = new URLSearchParams({
+        q: query,
+        fields: "title,author_name,first_publish_year,cover_i",
+        limit: "24"
+      });
+
+      try {
+        const response = await fetch(`https://openlibrary.org/search.json?${params.toString()}`, {
+          signal: activeController.signal
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const data = await response.json();
+        const docs = Array.isArray(data.docs) ? data.docs : [];
+
+        currentBooks = docs.map((doc) => ({
+          title: doc.title || "Untitled",
+          authors: Array.isArray(doc.author_name) ? doc.author_name : [],
+          firstYear: typeof doc.first_publish_year === "number" ? doc.first_publish_year : null,
+          coverId: doc.cover_i || null
+        }));
+
+        if (currentBooks.length === 0) {
+          statusEl.textContent = `No books found for "${query}".`;
+          return;
+        }
+
+        statusEl.textContent = `Showing ${currentBooks.length} results for "${query}".`;
+        renderBooks();
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        statusEl.classList.add("error");
+        statusEl.textContent = `Could not fetch books: ${err.message}`;
+      }
+    }
+
+    searchForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const query = searchInput.value.trim();
+      if (!query) return;
+      searchBooks(query);
+    });
+
+    sortSelect.addEventListener("change", () => {
+      if (currentBooks.length > 0) {
+        renderBooks();
+      }
+    });
+
+    // Load an initial query so the page isn't blank on first open
+    searchInput.value = "javascript";
+    searchBooks("javascript");
+  </script>
+</body>
+</html>
